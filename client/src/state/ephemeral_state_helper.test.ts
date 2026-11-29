@@ -8,14 +8,13 @@ vi.mock('./scenario_store', () => ({
 
 import {
   DEFERRED_SYNC,
-  DEFERRED_SYNC_OWNERS,
   EphemeralStateHelper,
   IMMEDIATE_SYNC,
   USER_SYNC,
-  commitDeferredSyncForOwner,
-  discardDeferredSyncForOwner,
+  beginDeferredUserWrites,
+  commitDeferredUserWrites,
+  discardDeferredUserWrites,
   ephemeralStateSlice,
-  getActiveDeferredSyncOwner,
   isEntityInDeferredSync,
   isEntityLockedForEditing,
   useDeferredSyncStore,
@@ -71,9 +70,8 @@ describe('EphemeralStateHelper', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useDeferredSyncStore.setState({
-      activeOwner: undefined,
+      isDeferringUserWrites: false,
       syncingEntityIds: {},
-      mutatedEntityIds: {},
     });
   });
 
@@ -81,7 +79,7 @@ describe('EphemeralStateHelper', () => {
     const { delegate, helper, store } = createHelper();
     const entity = { id: 'one', value: 'updated' };
 
-    await helper.stageUpdatedEntity(entity, IMMEDIATE_SYNC);
+    helper.stageUpdatedEntity(entity, IMMEDIATE_SYNC);
 
     expect(store.get(entity.id)).toEqual(entity);
     expect(delegate.setDatabaseState).toHaveBeenCalledOnce();
@@ -92,7 +90,7 @@ describe('EphemeralStateHelper', () => {
     const { delegate, helper, store } = createHelper();
     const entity = { id: 'one', value: 'updated' };
 
-    await helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
 
     expect(store.get(entity.id)).toEqual(entity);
     expect(delegate.setDatabaseState).not.toHaveBeenCalled();
@@ -107,9 +105,9 @@ describe('EphemeralStateHelper', () => {
     const first = { id: 'one', value: 'first' };
     const second = { id: 'one', value: 'second' };
 
-    await helper.stageUpdatedEntity(first, DEFERRED_SYNC);
-    await helper.stageUpdatedEntity(second, DEFERRED_SYNC);
-    await helper.stageDeletedEntity(second, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(first, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(second, DEFERRED_SYNC);
+    helper.stageDeletedEntity(second, DEFERRED_SYNC);
     await helper.commitChanges();
 
     expect(delegate.setDatabaseState).not.toHaveBeenCalled();
@@ -121,7 +119,7 @@ describe('EphemeralStateHelper', () => {
     const deferred = { id: 'one', value: 'deferred' };
     const immediate = { id: 'one', value: 'immediate' };
 
-    await helper.stageUpdatedEntity(deferred, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(deferred, DEFERRED_SYNC);
 
     expect(() => helper.stageUpdatedEntity(immediate, IMMEDIATE_SYNC)).toThrow(
       'Cannot immediately sync entity. Deferred sync is pending.'
@@ -137,7 +135,7 @@ describe('EphemeralStateHelper', () => {
       { id: 'two', value: 'second' },
     ];
 
-    await helper.stageUpdatedEntities(entities, DEFERRED_SYNC);
+    helper.stageUpdatedEntities(entities, DEFERRED_SYNC);
     await helper.commitChanges();
 
     expect(delegate.setStoreState).toHaveBeenCalledOnce();
@@ -155,7 +153,7 @@ describe('EphemeralStateHelper', () => {
     const updatedPersisted = { id: 'persisted', value: 'updated' };
     const newlyCreated = { id: 'new-uncommitted', value: 'draft' };
 
-    await helper.stageUpdatedEntities([updatedPersisted, newlyCreated], DEFERRED_SYNC);
+    helper.stageUpdatedEntities([updatedPersisted, newlyCreated], DEFERRED_SYNC);
     expect(store.get(persisted.id)).toEqual(updatedPersisted);
     expect(store.get(newlyCreated.id)).toEqual(newlyCreated);
 
@@ -174,7 +172,7 @@ describe('EphemeralStateHelper', () => {
   it('abandons pending changes without persistence or refresh', async () => {
     const { delegate, helper } = createHelper();
 
-    await helper.stageUpdatedEntity({ id: 'one', value: 'updated' }, DEFERRED_SYNC);
+    helper.stageUpdatedEntity({ id: 'one', value: 'updated' }, DEFERRED_SYNC);
     helper.abandonPendingChanges();
     await helper.commitChanges();
 
@@ -188,7 +186,7 @@ describe('EphemeralStateHelper', () => {
       discardPendingChangesOnScenarioChange: true,
     });
 
-    await slice.ephemeralStateHelper.stageUpdatedEntity({ id: 'one', value: 'updated' }, DEFERRED_SYNC);
+    slice.ephemeralStateHelper.stageUpdatedEntity({ id: 'one', value: 'updated' }, DEFERRED_SYNC);
 
     const subscribe = vi.mocked(useScenarioStore.subscribe);
     const listener = subscribe.mock.calls[0]?.[0];
@@ -210,7 +208,7 @@ describe('EphemeralStateHelper', () => {
 
     expect(isEntityInDeferredSync(entity.id)).toBe(false);
 
-    await helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
     expect(isEntityInDeferredSync(entity.id)).toBe(true);
 
     await helper.commitChanges();
@@ -221,12 +219,12 @@ describe('EphemeralStateHelper', () => {
     const { helper } = createHelper();
     const entity = { id: 'track-2', value: 'v1' };
 
-    await helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
     expect(isEntityInDeferredSync(entity.id)).toBe(true);
     await helper.discardPendingChanges();
     expect(isEntityInDeferredSync(entity.id)).toBe(false);
 
-    await helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
+    helper.stageUpdatedEntity(entity, DEFERRED_SYNC);
     expect(isEntityInDeferredSync(entity.id)).toBe(true);
     helper.abandonPendingChanges();
     expect(isEntityInDeferredSync(entity.id)).toBe(false);
@@ -257,7 +255,7 @@ describe('EphemeralStateHelper', () => {
     expect(isEntityInDeferredSync(entity.id)).toBe(true);
 
     // Staging deferred upsert upgrades the lock
-    await helper.stageUpdatedEntity({ id: entity.id, value: 'new-val' }, DEFERRED_SYNC);
+    helper.stageUpdatedEntity({ id: entity.id, value: 'new-val' }, DEFERRED_SYNC);
     expect(isEntityInDeferredSync(entity.id)).toBe(true);
 
     // Calling lock again should not clobber the staged upsert
@@ -280,208 +278,106 @@ describe('EphemeralStateHelper', () => {
     expect(isEntityInDeferredSync(entity.id)).toBe(false);
   });
 
-  it('allows multi-store locking under one owner and clears activeOwner only when all stores release', async () => {
-    const { helper: helper1 } = createHelper();
-    const { helper: helper2 } = createHelper();
-    const entity1 = { id: 'owner-multi-1', value: 'v1' };
-    const entity2 = { id: 'owner-multi-2', value: 'v2' };
-
-    helper1.lockEntitiesForDeferredSync([entity1], 'owner_a');
-    helper2.lockEntitiesForDeferredSync([entity2], 'owner_a');
-
-    expect(getActiveDeferredSyncOwner()).toBe('owner_a');
-    expect(isEntityInDeferredSync(entity1.id)).toBe(true);
-    expect(isEntityInDeferredSync(entity2.id)).toBe(true);
-
-    await helper1.commitChanges();
-    expect(isEntityInDeferredSync(entity1.id)).toBe(false);
-    expect(isEntityInDeferredSync(entity2.id)).toBe(true);
-    expect(getActiveDeferredSyncOwner()).toBe('owner_a');
-
-    await helper2.commitChanges();
-    expect(isEntityInDeferredSync(entity2.id)).toBe(false);
-    expect(getActiveDeferredSyncOwner()).toBeUndefined();
-  });
-
-  it('rejects synchronous locking by a different owner while a lock is held', async () => {
-    const { helper: helper1 } = createHelper();
-    const { helper: helper2, delegate: delegate2 } = createHelper();
-    const entity1 = { id: 'conflict-1', value: 'v1' };
-    const entity2 = { id: 'conflict-2', value: 'v2' };
-
-    helper1.lockEntitiesForDeferredSync([entity1], 'owner_a');
-
-    expect(() => helper2.lockEntitiesForDeferredSync([entity2], 'owner_b')).toThrow(
-      'Cannot acquire deferred-sync lock for "owner_b": currently held by "owner_a".'
-    );
-    expect(getActiveDeferredSyncOwner()).toBe('owner_a');
-    expect(isEntityInDeferredSync(entity2.id)).toBe(false);
-
-    // Ensure entity2 was not added to helper2 pendingOperations
-    helper2.stageUpdatedEntity(entity2, IMMEDIATE_SYNC);
-    expect(delegate2.setDatabaseState).toHaveBeenCalledWith([entity2]);
-  });
-
-  it('auto-defers sync into an active owner transaction and supports cross-store commit and discard', async () => {
+  it('auto-defers USER_SYNC writes across helpers during beginDeferredUserWrites and commits or discards them cleanly', async () => {
     const { helper: helper1, store: store1, delegate: delegate1 } = createHelper();
     const { helper: helper2, store: store2, delegate: delegate2 } = createHelper();
     const primary = { id: 'auto-1', value: 'orig-1' };
     const secondary = { id: 'auto-2', value: 'orig-2' };
 
-    await helper1.stageUpdatedEntity(primary, IMMEDIATE_SYNC);
-    await helper2.stageUpdatedEntity(secondary, IMMEDIATE_SYNC);
+    helper1.stageUpdatedEntity(primary, IMMEDIATE_SYNC);
+    helper2.stageUpdatedEntity(secondary, IMMEDIATE_SYNC);
     vi.clearAllMocks();
 
-    // When no transaction is open, USER_SYNC still writes immediately.
-    await helper2.stageUpdatedEntity({ id: secondary.id, value: 'immediate-ok' }, USER_SYNC);
+    // When not deferring user writes, USER_SYNC still writes immediately.
+    helper2.stageUpdatedEntity({ id: secondary.id, value: 'immediate-ok' }, USER_SYNC);
     expect(delegate2.setDatabaseState).toHaveBeenCalledTimes(1);
 
-    // When objectEditor holds a lock on helper1, edits on both helpers defer into that transaction.
-    helper1.lockEntitiesForDeferredSync([primary], DEFERRED_SYNC_OWNERS.objectEditor);
-    expect(isEntityInDeferredSync(primary.id, { ignoreOwner: DEFERRED_SYNC_OWNERS.objectEditor })).toBe(
-      false
-    );
+    // beginDeferredUserWrites enables transaction mode without populating syncingEntityIds.
+    beginDeferredUserWrites();
+    expect(useDeferredSyncStore.getState().isDeferringUserWrites).toBe(true);
+    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({});
 
     vi.clearAllMocks();
-    await helper1.stageUpdatedEntity({ id: primary.id, value: 'edited-1' }, USER_SYNC);
-    await helper2.stageUpdatedEntity({ id: secondary.id, value: 'edited-2' }, USER_SYNC);
+    helper1.stageUpdatedEntity({ id: primary.id, value: 'edited-1' }, USER_SYNC);
+    helper2.stageUpdatedEntity({ id: secondary.id, value: 'edited-2' }, USER_SYNC);
     expect(delegate1.setDatabaseState).not.toHaveBeenCalled();
     expect(delegate2.setDatabaseState).not.toHaveBeenCalled();
-    expect(isEntityInDeferredSync(secondary.id)).toBe(true);
+    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({
+      [primary.id]: true,
+      [secondary.id]: true,
+    });
 
-    // Discarding owner transaction rolls back both stores cleanly and clears the owner.
-    await discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor);
+    // Discarding rolls back both stores and clears isDeferringUserWrites and syncingEntityIds.
+    await discardDeferredUserWrites();
     expect(store1.get(primary.id)?.value).toBe('orig-1');
     expect(store2.get(secondary.id)?.value).toBe('immediate-ok');
-    expect(getActiveDeferredSyncOwner()).toBeUndefined();
-    expect(isEntityInDeferredSync(primary.id)).toBe(false);
-    expect(isEntityInDeferredSync(secondary.id)).toBe(false);
+    expect(useDeferredSyncStore.getState().isDeferringUserWrites).toBe(false);
+    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({});
 
-    // Committing owner transaction flushes both stores and clears the owner.
-    helper1.lockEntitiesForDeferredSync([primary], DEFERRED_SYNC_OWNERS.objectEditor);
-    await helper1.stageUpdatedEntity({ id: primary.id, value: 'committed-1' }, USER_SYNC);
-    await helper2.stageUpdatedEntity({ id: secondary.id, value: 'committed-2' }, USER_SYNC);
-    await commitDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor);
+    // Committing flushes both stores and clears isDeferringUserWrites and syncingEntityIds.
+    beginDeferredUserWrites();
+    helper1.stageUpdatedEntity({ id: primary.id, value: 'committed-1' }, USER_SYNC);
+    helper2.stageUpdatedEntity({ id: secondary.id, value: 'committed-2' }, USER_SYNC);
+    await commitDeferredUserWrites();
     expect(delegate1.setDatabaseState).toHaveBeenCalledWith([{ id: primary.id, value: 'committed-1' }]);
     expect(delegate2.setDatabaseState).toHaveBeenCalledWith([{ id: secondary.id, value: 'committed-2' }]);
-    expect(getActiveDeferredSyncOwner()).toBeUndefined();
+    expect(useDeferredSyncStore.getState().isDeferringUserWrites).toBe(false);
+    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({});
   });
 
-  it('tracks mutatedEntityIds only for staged upsert/delete operations and clears them on commit or discard', async () => {
+  it('treats syncing entities as unlocked for editing while deferring user writes and locked otherwise', async () => {
     const { helper } = createHelper();
-    const lockedOnly = { id: 'mut-lock-1', value: 'initial' };
-    const upserted = { id: 'mut-upsert-1', value: 'v1' };
-    const deleted = { id: 'mut-delete-1', value: 'v2' };
+    const userEdited = { id: 'edit-lock-1', value: 'v1' };
+    const lockedEntity = { id: 'edit-lock-2', value: 'v2' };
 
-    helper.lockEntitiesForDeferredSync([lockedOnly], 'owner_a');
-    expect(useDeferredSyncStore.getState().syncingEntityIds[lockedOnly.id]).toBe(true);
-    expect(useDeferredSyncStore.getState().mutatedEntityIds).toEqual({});
+    beginDeferredUserWrites();
+    helper.stageUpdatedEntity(userEdited, USER_SYNC);
+    expect(isEntityInDeferredSync(userEdited.id)).toBe(true);
+    expect(isEntityLockedForEditing(userEdited.id)).toBe(false);
+    await discardDeferredUserWrites();
 
-    await helper.stageUpdatedEntity(upserted, DEFERRED_SYNC);
-    expect(useDeferredSyncStore.getState().mutatedEntityIds).toEqual({
-      [upserted.id]: true,
-    });
-
-    await helper.commitChanges();
-    expect(useDeferredSyncStore.getState().mutatedEntityIds).toEqual({});
-    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({});
-
-    await helper.stageDeletedEntity(deleted, DEFERRED_SYNC);
-    expect(useDeferredSyncStore.getState().mutatedEntityIds).toEqual({
-      [deleted.id]: true,
-    });
-
+    helper.lockEntitiesForDeferredSync([lockedEntity]);
+    expect(isEntityInDeferredSync(lockedEntity.id)).toBe(true);
+    expect(isEntityLockedForEditing(lockedEntity.id)).toBe(true);
     await helper.discardPendingChanges();
-    expect(useDeferredSyncStore.getState().mutatedEntityIds).toEqual({});
-    expect(useDeferredSyncStore.getState().syncingEntityIds).toEqual({});
   });
 
-  it('scopes commitDeferredSyncForOwner to helpers owned by the given owner without flushing ownerless helpers', async () => {
-    const { helper: ownerHelper, delegate: ownerDelegate } = createHelper();
-    const { helper: ownerlessHelper, delegate: ownerlessDelegate } = createHelper();
-    const ownedEntity = { id: 'scoped-owned-1', value: 'owned' };
-    const ownerlessEntity = { id: 'scoped-ownerless-1', value: 'ownerless' };
+  it('enforces mutual exclusion between upfront deferred-sync locking and beginDeferredUserWrites', async () => {
+    const { helper } = createHelper();
+    const entity = { id: 'exclusive-1', value: 'v1' };
 
-    // Stage ownerless deferred edit first while no owner is active.
-    await ownerlessHelper.stageUpdatedEntity(ownerlessEntity, DEFERRED_SYNC);
-    expect(ownerlessHelper.activeTransactionOwner).toBeUndefined();
+    helper.lockEntitiesForDeferredSync([entity]);
+    expect(() => beginDeferredUserWrites()).toThrow(
+      'Cannot begin deferred user writes while deferred sync is already pending.'
+    );
+    await helper.discardPendingChanges();
 
-    // Acquire and mutate under owner_a on a separate helper.
-    ownerHelper.lockEntitiesForDeferredSync([ownedEntity], 'owner_a');
-    await ownerHelper.stageUpdatedEntity({ id: ownedEntity.id, value: 'owned-updated' }, DEFERRED_SYNC);
-    expect(ownerHelper.activeTransactionOwner).toBe('owner_a');
-
-    await commitDeferredSyncForOwner('owner_a');
-
-    expect(ownerDelegate.setDatabaseState).toHaveBeenCalledWith([
-      { id: ownedEntity.id, value: 'owned-updated' },
-    ]);
-    expect(ownerlessDelegate.setDatabaseState).not.toHaveBeenCalled();
-    expect(isEntityInDeferredSync(ownerlessEntity.id)).toBe(true);
-
-    // Clean up ownerless helper
-    await ownerlessHelper.commitChanges();
-    expect(ownerlessDelegate.setDatabaseState).toHaveBeenCalledWith([ownerlessEntity]);
+    beginDeferredUserWrites();
+    expect(() => helper.lockEntitiesForDeferredSync([entity])).toThrow(
+      'Cannot lock entities for deferred sync while user writes are being deferred.'
+    );
+    await discardDeferredUserWrites();
   });
 
-  it('treats objectEditor locks as unlocked for editing and characterMemoryGenerator locks as locked', () => {
-    const { helper: editorHelper } = createHelper();
-    const { helper: generatorHelper } = createHelper();
-    const entity1 = { id: 'edit-lock-1', value: 'v1' };
-    const entity2 = { id: 'edit-lock-2', value: 'v2' };
-
-    editorHelper.lockEntitiesForDeferredSync([entity1], DEFERRED_SYNC_OWNERS.objectEditor);
-    expect(isEntityInDeferredSync(entity1.id)).toBe(true);
-    expect(isEntityLockedForEditing(entity1.id)).toBe(false);
-    editorHelper.abandonPendingChanges();
-
-    generatorHelper.lockEntitiesForDeferredSync([entity2], DEFERRED_SYNC_OWNERS.characterMemoryGenerator);
-    expect(isEntityInDeferredSync(entity2.id)).toBe(true);
-    expect(isEntityLockedForEditing(entity2.id)).toBe(true);
-    generatorHelper.abandonPendingChanges();
-  });
-
-  it('proceeds immediately for system writes on an unlocked entity while object_editor locks another entity', async () => {
+  it('proceeds immediately for system writes on an unlocked entity while deferring user writes, and throws on pending ones', async () => {
     const { db, delegate, helper, store } = createHelper();
-    const lockedEntity = { id: 'locked-other', value: 'locked' };
+    const pendingEntity = { id: 'pending-user-1', value: 'orig' };
     const unlockedEntity = { id: 'unlocked-1', value: 'immediate-val' };
 
-    helper.lockEntitiesForDeferredSync([lockedEntity], DEFERRED_SYNC_OWNERS.objectEditor);
+    beginDeferredUserWrites();
+    helper.stageUpdatedEntity(pendingEntity, USER_SYNC);
 
     helper.stageUpdatedEntity(unlockedEntity, IMMEDIATE_SYNC);
     expect(store.get(unlockedEntity.id)).toEqual(unlockedEntity);
     expect(delegate.setDatabaseState).toHaveBeenCalledOnce();
     expect(delegate.setDatabaseState).toHaveBeenCalledWith([unlockedEntity]);
-
     expect(db.get(unlockedEntity.id)).toEqual(unlockedEntity);
-    await discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor);
-  });
 
-  it('throws synchronously for system immediate writes on any locked entity', async () => {
-    const { helper: editorHelper } = createHelper();
-    const { helper: generatorHelper } = createHelper();
-    const { helper: ownerlessHelper } = createHelper();
-    const entity0 = { id: 'editor-lock-1', value: 'v0' };
-    const entity1 = { id: 'memgen-lock-1', value: 'v1' };
-    const entity2 = { id: 'ownerless-lock-1', value: 'v2' };
-
-    editorHelper.lockEntitiesForDeferredSync([entity0], DEFERRED_SYNC_OWNERS.objectEditor);
     expect(() =>
-      editorHelper.stageUpdatedEntity({ id: entity0.id, value: 'system-fail' }, IMMEDIATE_SYNC)
+      helper.stageUpdatedEntity({ id: pendingEntity.id, value: 'system-fail' }, IMMEDIATE_SYNC)
     ).toThrow('Cannot immediately sync entity. Deferred sync is pending.');
-    await editorHelper.discardPendingChanges();
 
-    generatorHelper.lockEntitiesForDeferredSync([entity1], DEFERRED_SYNC_OWNERS.characterMemoryGenerator);
-    expect(() =>
-      generatorHelper.stageUpdatedEntity({ id: entity1.id, value: 'system-fail' }, IMMEDIATE_SYNC)
-    ).toThrow('Cannot immediately sync entity. Deferred sync is pending.');
-    await generatorHelper.discardPendingChanges();
-
-    ownerlessHelper.lockEntitiesForDeferredSync([entity2]);
-    expect(() =>
-      ownerlessHelper.stageUpdatedEntity({ id: entity2.id, value: 'system-fail' }, IMMEDIATE_SYNC)
-    ).toThrow('Cannot immediately sync entity. Deferred sync is pending.');
-    await ownerlessHelper.discardPendingChanges();
+    await discardDeferredUserWrites();
   });
 
   it('resolves immediate writes without waiting for slow database persistence while still draining before discard refresh', async () => {
@@ -516,16 +412,16 @@ describe('EphemeralStateHelper', () => {
     const moved = { id: 'char-1', value: 'moved' };
 
     // Immediate write resolves immediately even though setDatabaseState is still pending
-    await helper.stageUpdatedEntity(moved, IMMEDIATE_SYNC);
+    helper.stageUpdatedEntity(moved, IMMEDIATE_SYNC);
     expect(store.get(moved.id)).toEqual(moved);
     expect(db.get(moved.id)).toBeUndefined();
 
     // User opens Object Editor, edits, then discards before the background DB write finishes
-    helper.lockEntitiesForDeferredSync([moved], DEFERRED_SYNC_OWNERS.objectEditor);
-    await helper.stageUpdatedEntity({ id: moved.id, value: 'draft-to-discard' }, USER_SYNC);
+    beginDeferredUserWrites();
+    helper.stageUpdatedEntity({ id: moved.id, value: 'draft-to-discard' }, USER_SYNC);
 
     let discardDone = false;
-    const discardPromise = helper.discardPendingChanges().then(() => {
+    const discardPromise = discardDeferredUserWrites().then(() => {
       discardDone = true;
     });
 

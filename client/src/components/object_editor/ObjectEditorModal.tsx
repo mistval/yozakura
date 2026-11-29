@@ -7,10 +7,7 @@ import {
   type ObjectEditorTarget,
 } from '../../engine/object_editor/object_editor_delegates.js';
 import { getErrorMessage } from '../../errors/error_util.js';
-import {
-  DEFERRED_SYNC_OWNERS,
-  useHasPendingDeferredSyncMutations,
-} from '../../state/ephemeral_state_helper.js';
+import { useHasPendingDeferredSync } from '../../state/ephemeral_state_helper.js';
 import { useActiveScenarioMap } from '../../state/scenario_store.js';
 import { useGlobalCharacterEditor } from '../character_editor_modal/GlobalCharacterEditorContext.js';
 import { useCharacterOverview } from '../character_overview/CharacterOverviewContext.js';
@@ -35,7 +32,7 @@ function ObjectEditorModalContent({
   const [session] = useState(() => createObjectEditorSession(target));
   const editorState = session.useState((state) => state);
   const displayName = session.useDisplayName();
-  const hasPendingDeferredMutations = useHasPendingDeferredSyncMutations(DEFERRED_SYNC_OWNERS.objectEditor);
+  const hasPendingDeferredMutations = useHasPendingDeferredSync();
   const activeScenarioMap = useActiveScenarioMap();
   const { showMap } = useMapModal();
   const { showCharacterOverview } = useCharacterOverview();
@@ -71,9 +68,9 @@ function ObjectEditorModalContent({
       try {
         await session.initialize();
         if (cancelled) {
-          await session.discardChanges();
           return;
         }
+        session.beginTransaction();
         initializedRef.current = true;
         setInitStatus('ready');
       } catch (error) {

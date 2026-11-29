@@ -1,10 +1,10 @@
 import z from 'zod';
 import { assert, assertNonNullish } from '../../errors/application_error.js';
 import {
-  commitDeferredSyncForOwner,
+  beginDeferredUserWrites,
+  commitDeferredUserWrites,
   DEFERRED_SYNC,
-  DEFERRED_SYNC_OWNERS,
-  discardDeferredSyncForOwner,
+  discardDeferredUserWrites,
   type SyncOptions,
 } from '../../state/ephemeral_state_helper.js';
 import { useGlobalCharactersStore } from '../../state/global_character_store.js';
@@ -249,7 +249,7 @@ export interface ObjectEditorSessionBinding<TObjectType> {
   fileNameBase: string;
   getEntityDisplayName: (obj: TObjectType | undefined) => string;
   delegate: ObjectEditorDelegate<TObjectType>;
-  lockTarget: () => Promise<void> | void;
+  beginTransaction: () => void;
   commitChanges: (finalObject: TObjectType, isDirty: boolean) => Promise<void>;
   discardChanges: () => Promise<void>;
   buildExternalAiInstructions: (currentObject: TObjectType) => string;
@@ -263,6 +263,7 @@ export interface ObjectEditorSession {
   useDisplayName: () => string;
   getDisplayName: () => string;
   initialize: () => Promise<void>;
+  beginTransaction: () => void;
   notifyPossibleManualChange: () => Promise<boolean>;
   applyManualJsonEdit: (rawJson: string) => Promise<boolean>;
   runUserMessage: (message: string) => Promise<void>;
@@ -334,7 +335,7 @@ async function commitPersistedObjectChanges<TObjectType extends RootPersistedObj
       updatedAt: new Date().toISOString(),
     });
   }
-  await commitDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor);
+  await commitDeferredUserWrites();
 }
 
 export function createWorldMapSessionBinding(mapId: string): ObjectEditorSessionBinding<WorldMap> {
@@ -344,13 +345,9 @@ export function createWorldMapSessionBinding(mapId: string): ObjectEditorSession
     fileNameBase: `world_map_${mapId}_ai_instructions`,
     getEntityDisplayName: (map) => map?.name || 'World Map',
     delegate,
-    lockTarget: () => {
-      const map = useMapStore.getState().mapsById[mapId];
-      assertNonNullish(map, `WorldMap not found: ${mapId}`);
-      useMapStore.getState().lockEntitiesForDeferredSync([map], DEFERRED_SYNC_OWNERS.objectEditor);
-    },
+    beginTransaction: beginDeferredUserWrites,
     commitChanges: (finalObject, isDirty) => commitPersistedObjectChanges(delegate, finalObject, isDirty),
-    discardChanges: () => discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor),
+    discardChanges: discardDeferredUserWrites,
     buildExternalAiInstructions: (currentObject) =>
       buildExternalAiInstructions('World Map', worldMapSchema, currentObject),
   };
@@ -365,14 +362,9 @@ export function createScenarioCharacterSessionBinding(
     fileNameBase: `scenario_character_${characterId}_ai_instructions`,
     getEntityDisplayName: (character) => formatCharacterDisplayName(character, 'Character'),
     delegate,
-    lockTarget: () => {
-      const character = useScenarioCharacterStore.getState().getRequiredCharacterById(characterId);
-      useScenarioCharacterStore
-        .getState()
-        .lockEntitiesForDeferredSync([character], DEFERRED_SYNC_OWNERS.objectEditor);
-    },
+    beginTransaction: beginDeferredUserWrites,
     commitChanges: (finalObject, isDirty) => commitPersistedObjectChanges(delegate, finalObject, isDirty),
-    discardChanges: () => discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor),
+    discardChanges: discardDeferredUserWrites,
     buildExternalAiInstructions: (currentObject) =>
       buildExternalAiInstructions('Scenario Character', characterSchema, currentObject),
   };
@@ -387,15 +379,9 @@ export function createGlobalCharacterSessionBinding(
     fileNameBase: `global_character_${characterId}_ai_instructions`,
     getEntityDisplayName: (character) => formatCharacterDisplayName(character, 'Character'),
     delegate,
-    lockTarget: () => {
-      const character = useGlobalCharactersStore.getState().globalCharactersById[characterId];
-      assertNonNullish(character, `Global character not found: ${characterId}`);
-      useGlobalCharactersStore
-        .getState()
-        .lockEntitiesForDeferredSync([character], DEFERRED_SYNC_OWNERS.objectEditor);
-    },
+    beginTransaction: beginDeferredUserWrites,
     commitChanges: (finalObject, isDirty) => commitPersistedObjectChanges(delegate, finalObject, isDirty),
-    discardChanges: () => discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor),
+    discardChanges: discardDeferredUserWrites,
     buildExternalAiInstructions: (currentObject) =>
       buildExternalAiInstructions('Global Character', characterSchema, currentObject),
   };
@@ -411,7 +397,7 @@ export function createCharacterDraftSessionBinding(
     fileNameBase: `character_${initialId || 'draft'}_ai_instructions`,
     getEntityDisplayName: (character) => formatCharacterDisplayName(character, 'New Character'),
     delegate,
-    lockTarget: () => {},
+    beginTransaction: () => {},
     commitChanges: async (finalObject, isDirty) => {
       if (isDirty) {
         accessor.setDraft(finalObject);
@@ -437,14 +423,7 @@ export function createCharacterRelationshipSessionBinding(
     fileNameBase: `character_relationship_${idA}_${idB}_ai_instructions`,
     getEntityDisplayName: () => `${getCharacterName(idA)} ↔ ${getCharacterName(idB)}`,
     delegate,
-    lockTarget: async () => {
-      const store = useScenarioCharacterRelationshipStore.getState();
-      const [aToB, bToA] = await Promise.all([
-        store.getCharacterRelationship(idA, idB),
-        store.getCharacterRelationship(idB, idA),
-      ]);
-      store.lockEntitiesForDeferredSync([aToB, bToA], DEFERRED_SYNC_OWNERS.objectEditor);
-    },
+    beginTransaction: beginDeferredUserWrites,
     commitChanges: async (finalPair, isDirty) => {
       if (isDirty) {
         const now = new Date().toISOString();
@@ -453,9 +432,9 @@ export function createCharacterRelationshipSessionBinding(
           bToA: { ...finalPair.bToA, updatedAt: now },
         });
       }
-      await commitDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor);
+      await commitDeferredUserWrites();
     },
-    discardChanges: () => discardDeferredSyncForOwner(DEFERRED_SYNC_OWNERS.objectEditor),
+    discardChanges: discardDeferredUserWrites,
     buildExternalAiInstructions: (currentObject) =>
       buildExternalAiInstructions('Character Relationship', zodSchema, currentObject),
   };
@@ -473,10 +452,8 @@ function createSessionFromBinding<TObjectType>(
     getState: () => editor.getState(),
     useDisplayName: () => editor.useState((state) => binding.getEntityDisplayName(state.currentObject)),
     getDisplayName: () => binding.getEntityDisplayName(editor.getState().currentObject),
-    initialize: async () => {
-      await binding.lockTarget();
-      await editor.initialize();
-    },
+    initialize: () => editor.initialize(),
+    beginTransaction: () => binding.beginTransaction(),
     notifyPossibleManualChange: () => editor.notifyPossibleManualChange(),
     applyManualJsonEdit: (rawJson) => editor.applyManualJsonEdit(rawJson),
     runUserMessage: (message) => editor.runUserMessage(message),

@@ -16,168 +16,87 @@ export const IMMEDIATE_SYNC = { syncMode: 'immediate', source: 'system' } as con
 export const DEFERRED_SYNC = { syncMode: 'defer', source: 'system' } as const satisfies SyncOptions;
 export const USER_SYNC = { syncMode: 'immediate', source: 'user' } as const satisfies SyncOptions;
 
-export const DEFERRED_SYNC_OWNERS = {
-  characterMemoryGenerator: 'character_memory_generator',
-  objectEditor: 'object_editor',
-} as const;
-
-export type DeferredSyncOwner =
-  (typeof DEFERRED_SYNC_OWNERS)[keyof typeof DEFERRED_SYNC_OWNERS] | (string & {});
-
 type DeferredSyncStoreState = {
-  activeOwner: string | undefined;
+  isDeferringUserWrites: boolean;
   syncingEntityIds: Record<string, true>;
-  mutatedEntityIds: Record<string, true>;
-  addSyncingEntityIds: (ids: string[], owner?: string, options?: { isMutation?: boolean }) => void;
+  setDeferringUserWrites: (isDeferring: boolean) => void;
+  addSyncingEntityIds: (ids: string[]) => void;
   removeSyncingEntityIds: (ids: string[]) => void;
 };
 
 export const useDeferredSyncStore = create<DeferredSyncStoreState>((set) => ({
-  activeOwner: undefined,
+  isDeferringUserWrites: false,
   syncingEntityIds: {},
-  mutatedEntityIds: {},
-  addSyncingEntityIds: (ids, owner, options) => {
-    if (owner !== undefined) {
-      assert(owner.trim().length > 0, 'Deferred sync owner must be a non-empty string.');
-    }
-
+  setDeferringUserWrites: (isDeferring) => {
+    set((state) =>
+      state.isDeferringUserWrites === isDeferring ? state : { isDeferringUserWrites: isDeferring }
+    );
+  },
+  addSyncingEntityIds: (ids) => {
     set((state) => {
-      if (owner !== undefined && state.activeOwner && state.activeOwner !== owner) {
-        throw new Error(
-          `Cannot acquire deferred-sync lock for "${owner}": currently held by "${state.activeOwner}".`
-        );
-      }
-
-      let hasNewSync = false;
-      const nextSync = { ...state.syncingEntityIds };
-      const isMutation = options?.isMutation === true;
-      let hasNewMutated = false;
-      const nextMutated = isMutation ? { ...state.mutatedEntityIds } : state.mutatedEntityIds;
-
+      let hasNew = false;
+      const next = { ...state.syncingEntityIds };
       for (const id of ids) {
-        if (!nextSync[id]) {
-          nextSync[id] = true;
-          hasNewSync = true;
-        }
-        if (isMutation && !nextMutated[id]) {
-          nextMutated[id] = true;
-          hasNewMutated = true;
+        if (!next[id]) {
+          next[id] = true;
+          hasNew = true;
         }
       }
-
-      const nextOwner = owner ?? state.activeOwner;
-      const ownerChanged = nextOwner !== state.activeOwner;
-
-      if (!hasNewSync && !hasNewMutated && !ownerChanged) {
-        return state;
-      }
-
-      return {
-        activeOwner: nextOwner,
-        syncingEntityIds: hasNewSync ? nextSync : state.syncingEntityIds,
-        mutatedEntityIds: hasNewMutated ? nextMutated : state.mutatedEntityIds,
-      };
+      return hasNew ? { syncingEntityIds: next } : state;
     });
   },
   removeSyncingEntityIds: (ids) => {
     set((state) => {
-      let hasRemovedSync = false;
-      const nextSync = { ...state.syncingEntityIds };
-      let hasRemovedMutated = false;
-      const nextMutated = { ...state.mutatedEntityIds };
-
+      let hasRemoved = false;
+      const next = { ...state.syncingEntityIds };
       for (const id of ids) {
-        if (nextSync[id]) {
-          delete nextSync[id];
-          hasRemovedSync = true;
-        }
-        if (nextMutated[id]) {
-          delete nextMutated[id];
-          hasRemovedMutated = true;
+        if (next[id]) {
+          delete next[id];
+          hasRemoved = true;
         }
       }
-
-      const nextOwner = Object.keys(nextSync).length === 0 ? undefined : state.activeOwner;
-      const ownerChanged = nextOwner !== state.activeOwner;
-
-      if (!hasRemovedSync && !hasRemovedMutated && !ownerChanged) {
-        return state;
-      }
-
-      return {
-        activeOwner: nextOwner,
-        syncingEntityIds: hasRemovedSync ? nextSync : state.syncingEntityIds,
-        mutatedEntityIds: hasRemovedMutated ? nextMutated : state.mutatedEntityIds,
-      };
+      return hasRemoved ? { syncingEntityIds: next } : state;
     });
   },
 }));
 
-export function useHasPendingDeferredSyncMutations(owner?: DeferredSyncOwner): boolean {
-  return useDeferredSyncStore(
-    (state) =>
-      Object.keys(state.mutatedEntityIds).length > 0 && (owner === undefined || state.activeOwner === owner)
+export function useIsEntityInDeferredSync(entityId: string | undefined): boolean {
+  return useDeferredSyncStore((state) => (entityId ? Boolean(state.syncingEntityIds[entityId]) : false));
+}
+
+export function useAreAnyEntitiesInDeferredSync(entityIds: ReadonlyArray<string | undefined>): boolean {
+  return useDeferredSyncStore((state) =>
+    entityIds.some((id) => (id ? Boolean(state.syncingEntityIds[id]) : false))
   );
 }
 
-export function getActiveDeferredSyncOwner(): string | undefined {
-  return useDeferredSyncStore.getState().activeOwner;
-}
-
-export type DeferredSyncCheckOptions = {
-  ignoreOwner?: DeferredSyncOwner | undefined;
-};
-
-function isSyncIgnoredForOwner(activeOwner: string | undefined, options?: DeferredSyncCheckOptions): boolean {
-  return options?.ignoreOwner !== undefined && activeOwner === options.ignoreOwner;
-}
-
-export function useIsEntityInDeferredSync(
-  entityId: string | undefined,
-  options?: DeferredSyncCheckOptions
-): boolean {
-  return useDeferredSyncStore((state) => {
-    if (!entityId || isSyncIgnoredForOwner(state.activeOwner, options)) {
-      return false;
-    }
-    return Boolean(state.syncingEntityIds[entityId]);
-  });
-}
-
-export function useAreAnyEntitiesInDeferredSync(
-  entityIds: ReadonlyArray<string | undefined>,
-  options?: DeferredSyncCheckOptions
-): boolean {
-  return useDeferredSyncStore((state) => {
-    if (isSyncIgnoredForOwner(state.activeOwner, options)) {
-      return false;
-    }
-    return entityIds.some((id) => (id ? Boolean(state.syncingEntityIds[id]) : false));
-  });
-}
-
-export function isEntityInDeferredSync(
-  entityId: string | undefined,
-  options?: DeferredSyncCheckOptions
-): boolean {
+export function isEntityInDeferredSync(entityId: string | undefined): boolean {
   if (!entityId) return false;
-  const state = useDeferredSyncStore.getState();
-  if (isSyncIgnoredForOwner(state.activeOwner, options)) {
-    return false;
-  }
-  return Boolean(state.syncingEntityIds[entityId]);
+  return Boolean(useDeferredSyncStore.getState().syncingEntityIds[entityId]);
+}
+
+export function useHasPendingDeferredSync(): boolean {
+  return useDeferredSyncStore((state) => Object.keys(state.syncingEntityIds).length > 0);
 }
 
 export function useIsEntityLockedForEditing(entityId: string | undefined): boolean {
-  return useIsEntityInDeferredSync(entityId, { ignoreOwner: DEFERRED_SYNC_OWNERS.objectEditor });
+  return useDeferredSyncStore((state) =>
+    !entityId || state.isDeferringUserWrites ? false : Boolean(state.syncingEntityIds[entityId])
+  );
 }
 
 export function useAreAnyEntitiesLockedForEditing(entityIds: ReadonlyArray<string | undefined>): boolean {
-  return useAreAnyEntitiesInDeferredSync(entityIds, { ignoreOwner: DEFERRED_SYNC_OWNERS.objectEditor });
+  return useDeferredSyncStore((state) =>
+    state.isDeferringUserWrites
+      ? false
+      : entityIds.some((id) => (id ? Boolean(state.syncingEntityIds[id]) : false))
+  );
 }
 
 export function isEntityLockedForEditing(entityId: string | undefined): boolean {
-  return isEntityInDeferredSync(entityId, { ignoreOwner: DEFERRED_SYNC_OWNERS.objectEditor });
+  if (!entityId) return false;
+  const state = useDeferredSyncStore.getState();
+  return state.isDeferringUserWrites ? false : Boolean(state.syncingEntityIds[entityId]);
 }
 
 export interface IEphemeralStateDelegate<TEntityType> {
@@ -194,23 +113,35 @@ export interface IEphemeralStateDelegate<TEntityType> {
 }
 
 const activeHelpersWithPendingOperations = new Set<{
-  readonly activeTransactionOwner: string | undefined;
   commitChanges: () => Promise<void>;
   discardPendingChanges: () => Promise<void>;
 }>();
 
-export async function commitDeferredSyncForOwner(owner: DeferredSyncOwner): Promise<void> {
-  const helpers = [...activeHelpersWithPendingOperations].filter(
-    (helper) => helper.activeTransactionOwner === owner
+export function beginDeferredUserWrites(): void {
+  const state = useDeferredSyncStore.getState();
+  assert(
+    state.isDeferringUserWrites || Object.keys(state.syncingEntityIds).length === 0,
+    'Cannot begin deferred user writes while deferred sync is already pending.'
   );
-  await Promise.all(helpers.map((helper) => helper.commitChanges()));
+  state.setDeferringUserWrites(true);
 }
 
-export async function discardDeferredSyncForOwner(owner: DeferredSyncOwner): Promise<void> {
-  const helpers = [...activeHelpersWithPendingOperations].filter(
-    (helper) => helper.activeTransactionOwner === owner
-  );
-  await Promise.all(helpers.map((helper) => helper.discardPendingChanges()));
+export async function commitDeferredUserWrites(): Promise<void> {
+  const helpers = [...activeHelpersWithPendingOperations];
+  try {
+    await Promise.all(helpers.map((helper) => helper.commitChanges()));
+  } finally {
+    useDeferredSyncStore.getState().setDeferringUserWrites(false);
+  }
+}
+
+export async function discardDeferredUserWrites(): Promise<void> {
+  const helpers = [...activeHelpersWithPendingOperations];
+  try {
+    await Promise.all(helpers.map((helper) => helper.discardPendingChanges()));
+  } finally {
+    useDeferredSyncStore.getState().setDeferringUserWrites(false);
+  }
 }
 
 export class EphemeralStateHelper<TEntityType extends { id: string }> {
@@ -224,31 +155,21 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
 
   private databaseQueuePromise = Promise.resolve();
   private readonly inFlightDatabaseWrites = new Set<Promise<void>>();
-  private transactionOwner: string | undefined = undefined;
-
-  public get activeTransactionOwner(): string | undefined {
-    return this.transactionOwner;
-  }
 
   constructor(
     // Upsert these entities into the store state
     private readonly delegate: IEphemeralStateDelegate<TEntityType>
   ) {}
 
-  public lockEntitiesForDeferredSync(entities: TEntityType[], owner?: string): void {
+  public lockEntitiesForDeferredSync(entities: TEntityType[]): void {
     if (entities.length === 0) {
       return;
     }
 
-    if (owner !== undefined) {
-      assert(owner.trim().length > 0, 'Deferred sync owner must be a non-empty string.');
-      const currentOwner = getActiveDeferredSyncOwner();
-      if (currentOwner && currentOwner !== owner) {
-        throw new Error(
-          `Cannot acquire deferred-sync lock for "${owner}": currently held by "${currentOwner}".`
-        );
-      }
-    }
+    assert(
+      !useDeferredSyncStore.getState().isDeferringUserWrites,
+      'Cannot lock entities for deferred sync while user writes are being deferred.'
+    );
 
     for (const entity of entities) {
       if (!this.pendingOperations.has(entity.id)) {
@@ -258,13 +179,8 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
         });
       }
     }
-    this.transactionOwner = owner ?? this.transactionOwner ?? getActiveDeferredSyncOwner();
     activeHelpersWithPendingOperations.add(this);
-    useDeferredSyncStore.getState().addSyncingEntityIds(
-      entities.map((e) => e.id),
-      owner,
-      { isMutation: false }
-    );
+    useDeferredSyncStore.getState().addSyncingEntityIds(entities.map((e) => e.id));
   }
 
   public stageUpdatedEntity(entity: TEntityType, options: SyncOptions): void {
@@ -272,7 +188,9 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
   }
 
   public stageUpdatedEntities(entities: TEntityType[], options: SyncOptions): void {
-    this.stageEntities('upsert', entities, options);
+    this.assertCanSyncImmediately(entities, options);
+    this.delegate.setStoreState(entities);
+    this.handleDatabaseSync('upsert', entities, options);
   }
 
   public stageDeletedEntity(entity: TEntityType, options: SyncOptions): void {
@@ -280,25 +198,9 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
   }
 
   public stageDeletedEntities(entities: TEntityType[], options: SyncOptions): void {
-    this.stageEntities('delete', entities, options);
-  }
-
-  private applyStoreMutation(operationType: 'upsert' | 'delete', entities: TEntityType[]): void {
-    if (operationType === 'delete') {
-      this.delegate.deleteStoreState(entities);
-    } else {
-      this.delegate.setStoreState(entities);
-    }
-  }
-
-  private stageEntities(
-    operationType: 'upsert' | 'delete',
-    entities: TEntityType[],
-    options: SyncOptions
-  ): void {
     this.assertCanSyncImmediately(entities, options);
-    this.applyStoreMutation(operationType, entities);
-    this.handleDatabaseSync(operationType, entities, options);
+    this.delegate.deleteStoreState(entities);
+    this.handleDatabaseSync('delete', entities, options);
   }
 
   private async waitForInFlightDatabaseWrites(): Promise<void> {
@@ -320,7 +222,6 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
       .filter((operation) => operation.operationType !== 'lock')
       .map((operation) => operation.entity);
     this.pendingOperations.clear();
-    this.transactionOwner = undefined;
     activeHelpersWithPendingOperations.delete(this);
 
     if (entitiesToRefresh.length > 0) {
@@ -347,7 +248,6 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
     const flushedIds = Array.from(this.pendingOperations.keys());
     const uniqueOperations = [...this.pendingOperations.values()];
     this.pendingOperations.clear();
-    this.transactionOwner = undefined;
     activeHelpersWithPendingOperations.delete(this);
 
     const updates = uniqueOperations.filter((o) => o.operationType === 'upsert').map((o) => o.entity);
@@ -371,25 +271,19 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
   public abandonPendingChanges() {
     const flushedIds = Array.from(this.pendingOperations.keys());
     this.pendingOperations.clear();
-    this.transactionOwner = undefined;
     activeHelpersWithPendingOperations.delete(this);
     useDeferredSyncStore.getState().removeSyncingEntityIds(flushedIds);
   }
 
-  private resolveAutoDeferOwner(options: SyncOptions): string | undefined {
-    if (
-      options.syncMode === 'immediate' &&
-      options.source === 'user' &&
-      getActiveDeferredSyncOwner() === DEFERRED_SYNC_OWNERS.objectEditor
-    ) {
-      return DEFERRED_SYNC_OWNERS.objectEditor;
-    }
-
-    return undefined;
+  private shouldDeferWrite(options: SyncOptions): boolean {
+    return (
+      options.syncMode === 'defer' ||
+      (options.source === 'user' && useDeferredSyncStore.getState().isDeferringUserWrites)
+    );
   }
 
   private assertCanSyncImmediately(entities: TEntityType[], options: SyncOptions) {
-    if (options.syncMode !== 'immediate' || this.resolveAutoDeferOwner(options) !== undefined) {
+    if (this.shouldDeferWrite(options)) {
       return;
     }
 
@@ -405,8 +299,7 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
     entities: TEntityType[],
     options: SyncOptions
   ): void {
-    const autoDeferOwner = this.resolveAutoDeferOwner(options);
-    if (options.syncMode === 'defer' || autoDeferOwner !== undefined) {
+    if (this.shouldDeferWrite(options)) {
       const ids = entities.map((e) => e.id);
       for (const entity of entities) {
         this.pendingOperations.set(entity.id, {
@@ -414,9 +307,8 @@ export class EphemeralStateHelper<TEntityType extends { id: string }> {
           entity,
         });
       }
-      this.transactionOwner = autoDeferOwner ?? this.transactionOwner ?? getActiveDeferredSyncOwner();
       activeHelpersWithPendingOperations.add(this);
-      useDeferredSyncStore.getState().addSyncingEntityIds(ids, autoDeferOwner, { isMutation: true });
+      useDeferredSyncStore.getState().addSyncingEntityIds(ids);
       return;
     }
 
@@ -494,7 +386,6 @@ export const ephemeralStateSlice = <TEntityType extends { id: string }>(
     ephemeralStateHelper: helper,
     commitAllChanges: () => helper.commitChanges(),
     discardPendingChanges: () => helper.discardPendingChanges(),
-    lockEntitiesForDeferredSync: (entities: TEntityType[], owner?: string) =>
-      helper.lockEntitiesForDeferredSync(entities, owner),
+    lockEntitiesForDeferredSync: (entities: TEntityType[]) => helper.lockEntitiesForDeferredSync(entities),
   };
 };

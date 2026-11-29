@@ -9,7 +9,7 @@ import { getRequiredUserCharacterId, useScenarioStore } from '../../state/scenar
 import { useScenarioCharacterRelationshipStore } from '../../state/scenario_character_relationship_store';
 import { useScenarioCharacterStore } from '../../state/scenario_character_store';
 import { useSettingsStore } from '../../state/settings_store';
-import { DEFERRED_SYNC, DEFERRED_SYNC_OWNERS } from '../../state/ephemeral_state_helper';
+import { DEFERRED_SYNC } from '../../state/ephemeral_state_helper';
 import { trimNewestByCreatedAt } from '../../util/array';
 import { newId } from '../../util/id';
 import {
@@ -101,9 +101,7 @@ export async function lockEntitiesForEndOfChatUpdates(npcSpeakers: Character[]) 
     return;
   }
 
-  useScenarioCharacterStore
-    .getState()
-    .lockEntitiesForDeferredSync(npcSpeakers, DEFERRED_SYNC_OWNERS.characterMemoryGenerator);
+  useScenarioCharacterStore.getState().lockEntitiesForDeferredSync(npcSpeakers);
 
   const transcript = useTurnMachineStore.getState().transcript;
   if (!transcript) {
@@ -125,10 +123,7 @@ export async function lockEntitiesForEndOfChatUpdates(npcSpeakers: Character[]) 
   if (pairs.length > 0) {
     const relationshipStore = useScenarioCharacterRelationshipStore.getState();
     const relationships = await relationshipStore.getCharacterRelationships(pairs);
-    relationshipStore.lockEntitiesForDeferredSync(
-      Object.values(relationships),
-      DEFERRED_SYNC_OWNERS.characterMemoryGenerator
-    );
+    relationshipStore.lockEntitiesForDeferredSync(Object.values(relationships));
   }
 }
 
