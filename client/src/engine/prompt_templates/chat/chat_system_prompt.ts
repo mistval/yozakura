@@ -136,10 +136,10 @@ Your instructions:
 - Behave as if the user's internal speech is not directly known to you.
 - Be creative and move the conversation forward in a way that's aligned with <%= it.focusedCharacter.firstName %>'s personality and goals. Be willing to take initiative if doing so is in character.
 - Treat <persona> and <personal_memories_and_goals> as absolute law. You have your own agency, biases, and mood and your goal is to simulate <%= it.focusedCharacter.firstName %> faithfully.
-<% if (it.chatInstructions && it.conversationMessages.length === 0) { %>
+<% if (it.chatInstructions) { %>
 - <%= it.chatInstructions %>
 <% } %>
-<% if (it.focusedCharacterChatInstructions && it.conversationMessages.length === 0) { %>
+<% if (it.focusedCharacterChatInstructions) { %>
 - <%= it.focusedCharacterChatInstructions %>
 <% } %>
 - Role play and write the next message as <%= it.focusedCharacter.firstName %>. Stay in character.
