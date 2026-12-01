@@ -105,7 +105,16 @@ export default function MainMenuFtueModal() {
   }, [open, setSettings]);
 
   const markFtueSeen = () => {
-    setSettings(() => ({ mainMenuFtueSeen: true }));
+    setSettings((previous: Settings) => ({
+      mainMenuFtueSeen: true,
+      llmConfigs: updateLLMConfigsWithBaseDefaultsConnection(
+        previous.llmConfigs,
+        llmUrlDraft,
+        llmAuthTokenDraft,
+        llmModelDraft,
+        { isFinalSelection: true }
+      ),
+    }));
   };
 
   const saveConnectionDetails = (overrides?: { url?: string; model?: string }) => {
@@ -150,7 +159,8 @@ export default function MainMenuFtueModal() {
       llmConfigs,
       llmUrlDraft,
       llmAuthTokenDraft,
-      llmModelDraft
+      llmModelDraft,
+      { isFinalSelection: true }
     );
     const baseConfig = findBaseDefaultsLLMConfig(updatedConfigs);
     assertNonNullish(baseConfig, 'unable to find base LLM config');

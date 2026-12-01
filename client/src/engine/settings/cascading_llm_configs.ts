@@ -113,6 +113,15 @@ export function isKnownCloudLlmProvider(url: string): boolean {
   }
 }
 
+export function isOllamaLlmProvider(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.port === '11434' || matchesDomain(parsed.hostname.toLowerCase(), 'ollama.com');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Returns provider-recognized app identification headers for LLM gateways/routers
  * that support attribution (OpenRouter, Requesty, Featherless AI, Vercel AI Gateway).
@@ -141,7 +150,8 @@ export function updateLLMConfigsWithBaseDefaultsConnection(
   configs: LLMConfigById,
   llmUrlInput: string,
   llmAuthTokenInput: string,
-  llmModelInput: string
+  llmModelInput: string,
+  options?: { isFinalSelection?: boolean }
 ): LLMConfigById {
   const trimmedUrl = llmUrlInput.trim();
   const trimmedToken = llmAuthTokenInput.trim();
@@ -175,7 +185,29 @@ export function updateLLMConfigsWithBaseDefaultsConnection(
     [BASE_DEFAULTS_LLM_CONFIG_ID]: nextBaseConfig,
   };
 
-  return nextConfigs;
+  return options?.isFinalSelection && isOllamaLlmProvider(trimmedUrl)
+    ? removeMaxTokensFromLLMConfigs(nextConfigs)
+    : nextConfigs;
+}
+
+export function removeMaxTokensFromLLMConfigs(configs: LLMConfigById): LLMConfigById {
+  return Object.fromEntries(
+    Object.entries(configs).map(([id, config]) => {
+      const parsed = parseLlmMetaOptions(config.llmMetaOptions);
+      if (!('max_tokens' in parsed)) {
+        return [id, config];
+      }
+
+      const rest = Object.fromEntries(Object.entries(parsed).filter(([key]) => key !== 'max_tokens'));
+      return [
+        id,
+        {
+          ...config,
+          llmMetaOptions: JSON.stringify(rest, null, 2),
+        },
+      ];
+    })
+  );
 }
 
 export const DEFAULT_LLM_CONFIGS: LLMConfigById = {
