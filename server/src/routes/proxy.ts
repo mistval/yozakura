@@ -17,6 +17,7 @@ const EXCLUDED_REQUEST_HEADERS = new Set([
   'upgrade',
   'referer',
   'x-target-url',
+  'origin',
   PROXY_REFERER_HEADER,
 ]);
 
