@@ -117,12 +117,12 @@ export default function MainMenuFtueModal() {
     }));
   };
 
-  const saveConnectionDetails = (overrides?: { url?: string; model?: string }) => {
+  const saveConnectionDetails = (overrides?: { url?: string; authToken?: string; model?: string }) => {
     setSettings((previous: Settings) => ({
       llmConfigs: updateLLMConfigsWithBaseDefaultsConnection(
         previous.llmConfigs,
         overrides?.url ?? llmUrlDraft,
-        llmAuthTokenDraft,
+        overrides?.authToken ?? llmAuthTokenDraft,
         overrides?.model ?? llmModelDraft
       ),
     }));

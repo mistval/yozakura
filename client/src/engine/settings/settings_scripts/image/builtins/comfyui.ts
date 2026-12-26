@@ -1,3 +1,4 @@
+import z from 'zod';
 import { getErrorMessage } from '../../../../../errors/error_util.js';
 import { newId } from '../../../../../util/id.js';
 import type { ControlsContext, SettingsScriptControl, SettingsScriptHelpers } from '../../settings_script.js';
@@ -116,6 +117,50 @@ function collectImages(outputs: ComfyHistoryEntry['outputs']): ComfyImageRef[] {
     }
   }
   return images;
+}
+
+const comfyQueueResponseSchema = z.object({
+  queue_running: z.array(z.array(z.unknown())).optional(),
+});
+
+async function cancelComfyJob(base: string, promptId: string, helpers: SettingsScriptHelpers): Promise<void> {
+  const cleanupSignal = AbortSignal.timeout(5000);
+
+  try {
+    await helpers.proxiedFetch(`${base}/queue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delete: [promptId] }),
+      signal: cleanupSignal,
+    });
+  } catch {
+    // Best-effort cancellation only.
+  }
+
+  try {
+    const queueResponse = await helpers.proxiedFetch(`${base}/queue`, {
+      method: 'GET',
+      signal: cleanupSignal,
+    });
+    if (!queueResponse.ok) {
+      return;
+    }
+
+    const queueData = comfyQueueResponseSchema.parse(await queueResponse.json());
+    const isRunning = (queueData.queue_running ?? []).some((entry) => entry[1] === promptId);
+    if (!isRunning) {
+      return;
+    }
+
+    await helpers.proxiedFetch(`${base}/interrupt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt_id: promptId }),
+      signal: cleanupSignal,
+    });
+  } catch {
+    // Best-effort cancellation only.
+  }
 }
 
 async function pollForImages(
@@ -324,11 +369,32 @@ export const comfyuiScript: ImageGenerationSettingsScript = {
     }
 
     const submitData = (await submit.json()) as { prompt_id?: string };
-    if (!submitData.prompt_id) {
+    const promptId = submitData.prompt_id;
+    if (!promptId) {
       throw new Error('ComfyUI did not return a prompt_id.');
     }
 
-    const images = await pollForImages(base, submitData.prompt_id, helpers);
+    let cancelSent = false;
+    const cancelOnce = () => {
+      if (cancelSent) {
+        return;
+      }
+      cancelSent = true;
+      void cancelComfyJob(base, promptId, helpers);
+    };
+
+    if (helpers.abortSignal?.aborted) {
+      cancelOnce();
+      throw new Error('Image generation aborted.');
+    }
+
+    helpers.abortSignal?.addEventListener('abort', cancelOnce, { once: true });
+    let images: ComfyImageRef[];
+    try {
+      images = await pollForImages(base, promptId, helpers);
+    } finally {
+      helpers.abortSignal?.removeEventListener('abort', cancelOnce);
+    }
 
     return Promise.all(
       images.map(async (image) => {

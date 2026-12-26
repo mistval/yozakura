@@ -87,6 +87,7 @@ const KNOWN_CLOUD_LLM_HOSTNAMES = [
   'demonroute.com',
   'featherless.ai',
   'chutes.ai',
+  'aihorde.net',
 ];
 
 export const APP_IDENTIFICATION_URL = 'https://mistval.github.io/yozakura/docs/intro';

@@ -20,6 +20,7 @@ describe('cascading_llm_configs', () => {
     expect(isKnownCloudLlmProvider('https://api.openai.com/v1/chat/completions')).toBe(true);
     expect(isKnownCloudLlmProvider('https://api.groq.com/openai/v1/chat/completions')).toBe(true);
     expect(isKnownCloudLlmProvider('https://api.deepseek.com/chat/completions')).toBe(true);
+    expect(isKnownCloudLlmProvider('https://oai.aihorde.net/v1/chat/completions')).toBe(true);
 
     expect(isKnownCloudLlmProvider('openrouter.ai/api/v1')).toBe(false);
     expect(isKnownCloudLlmProvider('http://localhost:5001/v1/chat/completions')).toBe(false);

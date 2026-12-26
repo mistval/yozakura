@@ -8,6 +8,7 @@ import {
 import { openAiImageGenerationsImageScript } from './builtins/open_ai_generations.js';
 import { comfyuiScript } from './builtins/comfyui.js';
 import { cloudflareImageScript } from './builtins/cloudflare.js';
+import { aiHordeImageScript } from './builtins/ai_horde.js';
 
 export const BUILTIN_IMAGE_SCRIPTS: ImageGenerationSettingsScript[] = [
   automatic1111Script,
@@ -15,6 +16,7 @@ export const BUILTIN_IMAGE_SCRIPTS: ImageGenerationSettingsScript[] = [
   openAiImageGenerationsImageScript,
   comfyuiScript,
   cloudflareImageScript,
+  aiHordeImageScript,
 ];
 
 export function getBuiltinImageScript(scriptId: string): ImageGenerationSettingsScript | undefined {

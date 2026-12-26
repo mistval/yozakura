@@ -148,6 +148,7 @@ export type ProxiedFetchInit = {
   method?: string | undefined;
   headers?: Record<string, string> | [string, string][] | undefined;
   body?: string | undefined;
+  signal?: AbortSignal | null | undefined;
 };
 
 export type ProxiedFetch = (url: string, init?: ProxiedFetchInit) => Promise<Response>;

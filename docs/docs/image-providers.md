@@ -65,3 +65,9 @@ Specific to [ComfyUI](https://comfy.org/).
 | Provider                                                                 | Typical API URL                                                                   | Tested? | Notes                                                                               |
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------- |
 | [Cloudflare Workers AI](https://www.cloudflare.com/products/workers-ai/) | https://api.cloudflare.com/client/v4/accounts/[your account id]/ai/run/[model id] | ✅      | Generous free tier. Good choice if you'd like some basic image generation for free. |
+
+## AI Horde
+
+| Provider                         | Typical API URL         | Tested? | Notes                                                                                                                                                                                                                                                            |
+| -------------------------------- | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [AI Horde](https://aihorde.net/) | https://aihorde.net/api | ✅      | Free crowdsourced volunteer GPU cluster. Works anonymously with key `0000000000` (slowest queue priority) or with a free account API key for higher priority and kudos. In practice, generation often takes ages and may not be suitable for real-time chatting. |

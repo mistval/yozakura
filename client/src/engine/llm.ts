@@ -14,6 +14,7 @@ import {
   type LLMConfig,
   type LlmInheritToggleMode,
 } from './settings/cascading_llm_configs.js';
+import { applyLlmRequestOptionsMiddlewares } from './llm_request_middleware.js';
 
 type ResponsePreParser = (response: string) => string;
 
@@ -275,9 +276,16 @@ export async function chatCompletion(
             );
           }
 
+          const requestOptions = applyLlmRequestOptionsMiddlewares(
+            {
+              ...resolvedPromptOptions.metaOptions,
+              ...llmOptions,
+            },
+            { targetUrl }
+          );
+
           const payload = {
-            ...resolvedPromptOptions.metaOptions,
-            ...llmOptions,
+            ...requestOptions,
             messages,
           };
 

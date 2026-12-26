@@ -8,6 +8,7 @@ interface CompletionsApiProvider {
   aliases: readonly string[];
   tokenRecommended: boolean;
   modelRecommended: boolean;
+  defaultAuthToken?: string | undefined;
   defaultModel?: string | undefined;
 }
 
@@ -62,6 +63,16 @@ export const COMPLETIONS_API_PROVIDERS: readonly CompletionsApiProvider[] = [
     modelRecommended: true,
   },
   {
+    id: 'aihorde',
+    label: 'AI Horde',
+    url: 'https://oai.aihorde.net/v1/chat/completions',
+    aliases: [],
+    tokenRecommended: true,
+    modelRecommended: true,
+    defaultAuthToken: '0000000000',
+    defaultModel: 'koboldcpp/L3-8B-Stheno-v3.2',
+  },
+  {
     id: 'lmstudio',
     label: 'LM Studio',
     url: 'http://127.0.0.1:1234/v1/chat/completions',
@@ -102,7 +113,7 @@ export interface CompletionsProviderFieldProps {
   onAuthTokenChange: (nextToken: string) => void;
   model: string;
   onModelChange: (nextModel: string) => void;
-  onPresetSelect?: ((update: { url: string; model: string }) => void) | undefined;
+  onPresetSelect?: ((update: { url: string; authToken: string; model: string }) => void) | undefined;
   onFieldBlur?: (() => void) | undefined;
   allowInherit?: boolean | undefined;
   providerTooltip?: string | undefined;
@@ -145,6 +156,13 @@ export default function CompletionsProviderField({
 }: CompletionsProviderFieldProps) {
   const [customForced, setCustomForced] = useState(false);
   const [showToken, setShowToken] = useState(false);
+  const [tokenEditedByUser, setTokenEditedByUser] = useState(() => {
+    const trimmed = authToken.trim();
+    if (!trimmed) {
+      return false;
+    }
+    return !COMPLETIONS_API_PROVIDERS.some((provider) => provider.defaultAuthToken === trimmed);
+  });
   const [modelEditedByUser, setModelEditedByUser] = useState(false);
 
   const matchedProvider = findMatchingProvider(url);
@@ -163,6 +181,14 @@ export default function CompletionsProviderField({
   const tokenId = `${idPrefix}-token`;
   const modelId = `${idPrefix}-model`;
 
+  const applyAuthTokenForProviderChange = (nextDefaultAuthToken: string | undefined): string => {
+    const nextAuthToken = tokenEditedByUser ? authToken : (nextDefaultAuthToken ?? '');
+    if (nextAuthToken !== authToken) {
+      onAuthTokenChange(nextAuthToken);
+    }
+    return nextAuthToken;
+  };
+
   const applyModelForProviderChange = (nextDefaultModel: string | undefined): string => {
     const nextModel = modelEditedByUser ? model : (nextDefaultModel ?? '');
     if (nextModel !== model) {
@@ -174,18 +200,20 @@ export default function CompletionsProviderField({
   const handleSelectChange = (nextOption: string) => {
     if (nextOption === 'custom') {
       setCustomForced(true);
+      const nextAuthToken = applyAuthTokenForProviderChange(undefined);
       const nextModel = applyModelForProviderChange(undefined);
-      if (nextModel !== model) {
-        onPresetSelect?.({ url, model: nextModel });
+      if (nextAuthToken !== authToken || nextModel !== model) {
+        onPresetSelect?.({ url, authToken: nextAuthToken, model: nextModel });
       }
       return;
     }
 
     if (nextOption === 'inherit') {
       setCustomForced(false);
+      const nextAuthToken = applyAuthTokenForProviderChange(undefined);
       const nextModel = applyModelForProviderChange(undefined);
       onUrlChange('');
-      onPresetSelect?.({ url: '', model: nextModel });
+      onPresetSelect?.({ url: '', authToken: nextAuthToken, model: nextModel });
       return;
     }
 
@@ -195,9 +223,10 @@ export default function CompletionsProviderField({
     }
 
     setCustomForced(false);
+    const nextAuthToken = applyAuthTokenForProviderChange(provider.defaultAuthToken);
     const nextModel = applyModelForProviderChange(provider.defaultModel);
     onUrlChange(provider.url);
-    onPresetSelect?.({ url: provider.url, model: nextModel });
+    onPresetSelect?.({ url: provider.url, authToken: nextAuthToken, model: nextModel });
   };
 
   return (
@@ -259,7 +288,10 @@ export default function CompletionsProviderField({
             id={tokenId}
             type={showToken ? 'text' : 'password'}
             value={authToken}
-            onChange={(event) => onAuthTokenChange(event.target.value)}
+            onChange={(event) => {
+              setTokenEditedByUser(event.target.value.trim().length > 0);
+              onAuthTokenChange(event.target.value);
+            }}
             onBlur={onFieldBlur}
             placeholder="Auth token"
             className={inputClassName}
